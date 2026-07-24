@@ -164,9 +164,28 @@ class SqlMessageRepository:
                 "message_id": row.message_id,
                 "role": row.role,
                 "content": row.content,
+                "created_at": _ensure_aware(row.created_at).isoformat(),
             }
             for row in rows
         ]
+
+    async def find(self, user_id: str, message_id: str) -> dict[str, str] | None:
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(MessageTable).where(
+                    MessageTable.user_id == user_id,
+                    MessageTable.message_id == message_id,
+                )
+            )
+        if row is None:
+            return None
+        return {
+            "message_id": row.message_id,
+            "session_id": row.session_id,
+            "role": row.role,
+            "content": row.content,
+            "created_at": _ensure_aware(row.created_at).isoformat(),
+        }
 
 
 class SqlMemoryRepository:

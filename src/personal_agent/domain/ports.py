@@ -21,6 +21,8 @@ class AgentRuntime(Protocol):
 class MessageRepository(Protocol):
     async def append(self, message: InboundMessage | OutboundMessage) -> None: ...
 
+    async def find(self, user_id: str, message_id: str) -> dict[str, str] | None: ...
+
     async def recent(
         self,
         user_id: str,
