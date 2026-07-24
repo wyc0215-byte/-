@@ -1,0 +1,115 @@
+# Personal Agent V1
+
+Personal Agent V1 是一个本地优先、显式记忆、安全工具白名单驱动的单 Agent 助手。
+它提供 CLI 和仅监听 `127.0.0.1` 的 HTTP API；应用层持有 Session、Memory、
+Tool Policy、Run 和审批数据，Claude Agent SDK 只存在于可替换的 Runtime 适配器中。
+
+## V1 能力与边界
+
+V1 支持：
+
+- Direct 与确定性 ReAct 路由；
+- SQLite 持久化消息、结构化摘要、显式长期记忆、Run 和审批；
+- `current_time`、`list_directory`、`read_text_file`、`remember_fact`、
+  `request_forget_fact` 五个 Tool；
+- 静态 `workspace_summary` Skill；
+- 带一次性确认 Token 的记忆删除；
+- CLI 与 Bearer 保护的本地 HTTP API。
+
+V1 不包含 Shell、任意网络访问、文件写入、动态 Skill、向量数据库、Scheduler、
+主动提醒、P&E、多模型、多 Agent、Web UI、桌面端或消息渠道。
+
+## 环境
+
+- Python `>=3.12,<3.13`
+- Windows PowerShell
+- `pip + venv`，本项目虚拟环境目录固定为 `agent`
+
+```powershell
+py -3.12 -m venv agent
+.\agent\Scripts\python.exe -m pip install --upgrade pip
+.\agent\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+配置只从环境变量读取。不要把真实值写入源码、数据库、日志、Prompt、测试或 Git。
+`.env.example` 仅列出变量名和非敏感默认值，应用不会自动读取密钥文件。
+
+```powershell
+$env:PERSONAL_AGENT_WORKSPACE_ROOT = "D:\path\to\allowed-workspace"
+$env:PERSONAL_AGENT_DATABASE_URL = "sqlite+aiosqlite:///data/personal_agent.db"
+$env:PERSONAL_AGENT_API_TOKEN = "<生成的高熵随机 Bearer Token>"
+$env:ANTHROPIC_API_KEY = "<Claude API Key>"
+$env:PERSONAL_AGENT_CLAUDE_MODEL = "claude-sonnet-4-5"
+```
+
+## 运行
+
+先检查本地配置：
+
+```powershell
+.\agent\Scripts\personal-agent.exe doctor
+```
+
+CLI：
+
+```powershell
+.\agent\Scripts\personal-agent.exe chat --session default
+.\agent\Scripts\personal-agent.exe memories remember "称呼=小郑"
+.\agent\Scripts\personal-agent.exe memories list
+.\agent\Scripts\personal-agent.exe memories forget <memory_id>
+```
+
+启动本地 API：
+
+```powershell
+.\agent\Scripts\personal-agent.exe serve
+```
+
+服务默认绑定 `127.0.0.1:8000`。除 `/health` 外，所有 `/v1/*` 请求都必须携带：
+
+```text
+Authorization: Bearer ${PERSONAL_AGENT_API_TOKEN}
+```
+
+主要端点：
+
+```text
+GET    /health
+POST   /v1/messages
+GET    /v1/sessions/{session_id}/messages?user_id=...
+GET    /v1/memories?user_id=...
+POST   /v1/memories
+POST   /v1/memories/{memory_id}/forget-requests
+POST   /v1/approvals/{approval_token}/confirm
+POST   /v1/approvals/{approval_token}/deny
+```
+
+## 数据与安全
+
+- 文件 Tool 使用解析后的真实路径检查 workspace 边界，并拒绝目录逃逸和符号链接逃逸。
+- 文本读取只接受安全 UTF-8/UTF-8-SIG，单文件上限 256 KiB。
+- 长期记忆只接受明确意图；密码、验证码、Token、密钥等敏感字段会在持久化前拒绝。
+- 遗忘请求不会立即删除；确认 Token 有效期 10 分钟、只返回一次，数据库只保存哈希。
+- 确认删除会物理移除记忆明文，只留下不含 key/value 的不可逆摘要事件。
+- 滚动摘要不会删除原始消息。
+
+## 测试与质量门禁
+
+```powershell
+.\agent\Scripts\python.exe -m pytest -m "not live" -q
+.\agent\Scripts\python.exe -m ruff check .
+.\agent\Scripts\python.exe -m mypy src
+```
+
+只有在所有非 live 门禁通过后才运行 Claude live smoke：
+
+```powershell
+.\agent\Scripts\python.exe -m pytest tests\live\test_claude_runtime.py -m live -v
+```
+
+未配置 `ANTHROPIC_API_KEY` 时，live smoke 会安全跳过。
+
+V1 的架构和验收基线见
+[`personal-agent-v1-development-guide.md`](personal-agent-v1-development-guide.md)；
+长期演进边界见
+[`personal-agent-development-roadmap.md`](personal-agent-development-roadmap.md)。
