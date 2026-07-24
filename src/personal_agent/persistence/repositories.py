@@ -355,6 +355,25 @@ class SqlMemoryRepository:
             approval.decided_at = now
         return deleted
 
+    async def deny_delete(self, user_id: str, approval_token: str) -> None:
+        now = self._clock()
+        async with self._sessions() as session, session.begin():
+            approval = await session.scalar(
+                select(ApprovalRequestTable)
+                .where(
+                    ApprovalRequestTable.user_id == user_id,
+                    ApprovalRequestTable.token_hash == _token_hash(approval_token),
+                    ApprovalRequestTable.status == "pending",
+                )
+                .with_for_update()
+            )
+            if approval is None:
+                raise DomainError(ErrorCode.APPROVAL_NOT_FOUND, "approval not found")
+            if _ensure_aware(approval.expires_at) <= now:
+                raise DomainError(ErrorCode.APPROVAL_EXPIRED, "approval expired")
+            approval.status = "denied"
+            approval.decided_at = now
+
 
 class SqlSummaryRepository:
     def __init__(

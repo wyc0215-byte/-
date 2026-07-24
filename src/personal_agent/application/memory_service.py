@@ -85,3 +85,6 @@ class MemoryService:
 
     async def confirm_forget(self, user_id: str, approval_token: str) -> MemoryRecord:
         return await self._repository.confirm_delete(user_id, approval_token)
+
+    async def deny_forget(self, user_id: str, approval_token: str) -> None:
+        await self._repository.deny_delete(user_id, approval_token)
