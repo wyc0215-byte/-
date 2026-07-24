@@ -1,0 +1,6 @@
+name = "workspace_summary"
+version = "1.0.0"
+description = "列出并总结工作目录中的文本资料，输出来源相对路径"
+allowed_tools = ["list_directory", "read_text_file"]
+max_steps = 8
+risk_level = "read_only"
