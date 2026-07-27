@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from personal_agent.application.tool_policy import ToolPolicy
+from personal_agent.config import claude_credentials_configured
 from personal_agent.domain.enums import ExecutionMode
 from personal_agent.domain.models import ContextBundle, RuntimeRequest
 from personal_agent.tools.registry import build_default_registry
@@ -20,8 +21,8 @@ class StubMemoryService:
 @pytest.mark.live
 @pytest.mark.asyncio
 async def test_claude_runtime_live_smoke(tmp_path: Path) -> None:
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        pytest.skip("ANTHROPIC_API_KEY is not configured")
+    if not claude_credentials_configured():
+        pytest.skip("Claude credentials are not configured")
 
     from personal_agent.runtime.claude_runtime import ClaudeAgentRuntime
 

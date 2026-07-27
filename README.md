@@ -34,13 +34,31 @@ py -3.12 -m venv agent
 配置只从环境变量读取。不要把真实值写入源码、数据库、日志、Prompt、测试或 Git。
 `.env.example` 仅列出变量名和非敏感默认值，应用不会自动读取密钥文件。
 
+公共配置：
+
 ```powershell
 $env:PERSONAL_AGENT_WORKSPACE_ROOT = "D:\path\to\allowed-workspace"
 $env:PERSONAL_AGENT_DATABASE_URL = "sqlite+aiosqlite:///data/personal_agent.db"
 $env:PERSONAL_AGENT_API_TOKEN = "<生成的高熵随机 Bearer Token>"
-$env:ANTHROPIC_API_KEY = "<Claude API Key>"
 $env:PERSONAL_AGENT_CLAUDE_MODEL = "claude-sonnet-4-5"
 ```
+
+直连 Anthropic 时配置：
+
+```powershell
+$env:ANTHROPIC_API_KEY = "<Claude API Key>"
+```
+
+使用企业 Claude 兼容网关时改为配置：
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "<企业网关 URL>"
+$env:ANTHROPIC_AUTH_TOKEN = "<企业网关 Bearer Token>"
+$env:PERSONAL_AGENT_CLAUDE_MODEL = "sonnet"
+```
+
+两种凭据模式只选择一种，不要同时配置。应用不会读取 Claude Code
+`settings.json`；企业网关 URL 和 Token 也必须由启动进程的环境变量提供。
 
 ## 运行
 
@@ -107,7 +125,8 @@ POST   /v1/approvals/{approval_token}/deny
 .\agent\Scripts\python.exe -m pytest tests\live\test_claude_runtime.py -m live -v
 ```
 
-未配置 `ANTHROPIC_API_KEY` 时，live smoke 会安全跳过。
+既未配置 `ANTHROPIC_API_KEY`，也未完整配置
+`ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN` 时，live smoke 会安全跳过。
 
 V1 的架构和验收基线见
 [`personal-agent-v1-development-guide.md`](personal-agent-v1-development-guide.md)；
