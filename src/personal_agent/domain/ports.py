@@ -1,6 +1,6 @@
 """Application-facing ports implemented by infrastructure adapters."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -8,14 +8,21 @@ from personal_agent.domain.models import (
     InboundMessage,
     MemoryRecord,
     OutboundMessage,
+    ProgressEvent,
     RunRecord,
     RuntimeRequest,
     RuntimeResult,
 )
 
+ProgressReporter = Callable[[ProgressEvent], None]
+
 
 class AgentRuntime(Protocol):
-    async def run(self, request: RuntimeRequest) -> RuntimeResult: ...
+    async def run(
+        self,
+        request: RuntimeRequest,
+        progress: ProgressReporter | None = None,
+    ) -> RuntimeResult: ...
 
 
 class MessageRepository(Protocol):

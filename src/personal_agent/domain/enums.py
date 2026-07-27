@@ -8,6 +8,14 @@ class ExecutionMode(StrEnum):
     REACT = "react"
 
 
+class ProgressStage(StrEnum):
+    PREPARING_CONTEXT = "preparing_context"
+    CALLING_MODEL = "calling_model"
+    EXECUTING_TOOL = "executing_tool"
+    SAVING_RESULT = "saving_result"
+    COMPLETED = "completed"
+
+
 class RunStatus(StrEnum):
     RUNNING = "running"
     COMPLETED = "completed"

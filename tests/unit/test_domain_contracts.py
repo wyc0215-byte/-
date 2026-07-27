@@ -100,6 +100,34 @@ def test_domain_error_exposes_stable_code() -> None:
     assert str(error) == "tool is not allowed"
 
 
+def test_progress_contract_is_provider_neutral_and_immutable() -> None:
+    from personal_agent.domain.enums import ProgressStage, RiskLevel
+    from personal_agent.domain.models import ProgressEvent
+
+    assert [item.value for item in ProgressStage] == [
+        "preparing_context",
+        "calling_model",
+        "executing_tool",
+        "saving_result",
+        "completed",
+    ]
+    event = ProgressEvent(
+        run_id="run-a",
+        stage=ProgressStage.EXECUTING_TOOL,
+        tool_name="read_text_file",
+        tool_risk=RiskLevel.READ_ONLY,
+    )
+    assert event.tool_name == "read_text_file"
+    with pytest.raises(FrozenInstanceError):
+        event.tool_name = "changed"  # type: ignore[misc]
+
+
+def test_runtime_cancelled_is_a_stable_domain_error_code() -> None:
+    from personal_agent.domain.errors import ErrorCode
+
+    assert ErrorCode.RUNTIME_CANCELLED.value == "RUNTIME_CANCELLED"
+
+
 def test_repository_ports_keep_user_scoped_signatures() -> None:
     from personal_agent.domain.ports import MemoryRepository, MessageRepository, RunRepository
 

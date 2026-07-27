@@ -1,6 +1,7 @@
 """Deterministic runtime for unit and integration tests."""
 
 from personal_agent.domain.models import RuntimeRequest, RuntimeResult
+from personal_agent.domain.ports import ProgressReporter
 
 
 class FakeAgentRuntime:
@@ -8,6 +9,11 @@ class FakeAgentRuntime:
         self._result = result
         self.requests: list[RuntimeRequest] = []
 
-    async def run(self, request: RuntimeRequest) -> RuntimeResult:
+    async def run(
+        self,
+        request: RuntimeRequest,
+        progress: ProgressReporter | None = None,
+    ) -> RuntimeResult:
+        del progress
         self.requests.append(request)
         return self._result

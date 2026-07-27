@@ -14,6 +14,7 @@ from claude_agent_sdk import tool as sdk_tool
 
 from personal_agent.domain.errors import DomainError, ErrorCode
 from personal_agent.domain.models import RuntimeRequest, RuntimeResult
+from personal_agent.domain.ports import ProgressReporter
 from personal_agent.tools.registry import ToolDefinition, ToolRegistry
 
 _SERVER_NAME = "personal_agent"
@@ -159,7 +160,12 @@ class ClaudeAgentRuntime:
             )
         return "\n\n".join(parts)
 
-    async def run(self, request: RuntimeRequest) -> RuntimeResult:
+    async def run(
+        self,
+        request: RuntimeRequest,
+        progress: ProgressReporter | None = None,
+    ) -> RuntimeResult:
+        del progress
         text_parts: list[str] = []
         fallback_result = ""
         provider_session_id: str | None = None

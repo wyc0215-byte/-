@@ -4,7 +4,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from personal_agent.domain.enums import ExecutionMode, MemoryStatus, RunStatus
+from personal_agent.domain.enums import (
+    ExecutionMode,
+    MemoryStatus,
+    ProgressStage,
+    RiskLevel,
+    RunStatus,
+)
 
 
 @dataclass(frozen=True)
@@ -74,6 +80,14 @@ class RuntimeResult:
     content: str
     tool_events: tuple[dict[str, Any], ...] = field(default_factory=tuple)
     provider_session_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ProgressEvent:
+    run_id: str
+    stage: ProgressStage
+    tool_name: str | None = None
+    tool_risk: RiskLevel | None = None
 
 
 @dataclass(frozen=True)
