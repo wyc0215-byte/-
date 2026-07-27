@@ -77,6 +77,11 @@ CLI：
 .\agent\Scripts\personal-agent.exe memories forget <memory_id>
 ```
 
+交互式 `chat` 会动态显示“准备上下文、调用模型、执行只读/受控工具、保存结果”
+以及已耗时，结束后只输出一次完整答案。进度信息不会包含 Prompt、Tool 参数、
+文件内容、记忆内容或密钥。请求不会被自动超时中断；等待期间按 `Ctrl+C` 可安全
+取消当前请求并返回聊天输入，取消记录会以 `RUNTIME_CANCELLED` 写入 Run 审计。
+
 启动本地 API：
 
 ```powershell
