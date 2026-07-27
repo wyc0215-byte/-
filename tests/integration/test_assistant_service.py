@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -6,7 +7,13 @@ import pytest
 
 from personal_agent.domain.enums import RunStatus
 from personal_agent.domain.errors import DomainError, ErrorCode
-from personal_agent.domain.models import InboundMessage, RuntimeRequest, RuntimeResult
+from personal_agent.domain.models import (
+    InboundMessage,
+    ProgressEvent,
+    RuntimeRequest,
+    RuntimeResult,
+)
+from personal_agent.domain.ports import ProgressReporter
 from personal_agent.runtime.fake_runtime import FakeAgentRuntime
 
 
@@ -103,13 +110,40 @@ async def test_skill_snapshot_and_messages_are_persisted(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
+async def test_service_emits_deterministic_progress_stages(tmp_path: Path) -> None:
+    from personal_agent.domain.enums import ProgressStage
+
+    runtime = FakeAgentRuntime(RuntimeResult(content="ok"))
+    harness = await _build_harness(tmp_path, runtime)
+    events: list[ProgressEvent] = []
+
+    output = await harness["service"].handle(_message("hello"), progress=events.append)
+
+    assert output.content == "ok"
+    assert [event.stage for event in events] == [
+        ProgressStage.PREPARING_CONTEXT,
+        ProgressStage.CALLING_MODEL,
+        ProgressStage.SAVING_RESULT,
+        ProgressStage.COMPLETED,
+    ]
+    assert len({event.run_id for event in events}) == 1
+    assert all(event.tool_name is None for event in events)
+    await harness["database"].dispose()
+
+
+@pytest.mark.asyncio
 async def test_user_message_is_saved_before_runtime_call(tmp_path: Path) -> None:
     class ObservingRuntime:
         def __init__(self) -> None:
             self.messages: object | None = None
             self.observed = False
 
-        async def run(self, request: RuntimeRequest) -> RuntimeResult:
+        async def run(
+            self,
+            request: RuntimeRequest,
+            progress: ProgressReporter | None = None,
+        ) -> RuntimeResult:
+            del progress
             assert self.messages is not None
             stored = await self.messages.recent(  # type: ignore[attr-defined]
                 request.user_id,
@@ -132,7 +166,12 @@ async def test_user_message_is_saved_before_runtime_call(tmp_path: Path) -> None
 @pytest.mark.asyncio
 async def test_runtime_failure_marks_run_failed(tmp_path: Path) -> None:
     class FailingRuntime:
-        async def run(self, request: RuntimeRequest) -> RuntimeResult:
+        async def run(
+            self,
+            request: RuntimeRequest,
+            progress: ProgressReporter | None = None,
+        ) -> RuntimeResult:
+            del request, progress
             raise DomainError(ErrorCode.RUNTIME_UNAVAILABLE, "offline")
 
     harness = await _build_harness(tmp_path, FailingRuntime())
@@ -144,6 +183,29 @@ async def test_runtime_failure_marks_run_failed(tmp_path: Path) -> None:
     assert run is not None
     assert run.status is RunStatus.FAILED
     assert run.error_code == ErrorCode.RUNTIME_UNAVAILABLE.value
+    await harness["database"].dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_request_marks_run_failed(tmp_path: Path) -> None:
+    class CancellingRuntime:
+        async def run(
+            self,
+            request: RuntimeRequest,
+            progress: ProgressReporter | None = None,
+        ) -> RuntimeResult:
+            del request, progress
+            raise asyncio.CancelledError
+
+    harness = await _build_harness(tmp_path, CancellingRuntime())
+
+    with pytest.raises(asyncio.CancelledError):
+        await harness["service"].handle(_message("hello"))
+
+    run = await harness["runs"].find_by_input_message("user-a", "message-a")
+    assert run is not None
+    assert run.status is RunStatus.FAILED
+    assert run.error_code == ErrorCode.RUNTIME_CANCELLED.value
     await harness["database"].dispose()
 
 

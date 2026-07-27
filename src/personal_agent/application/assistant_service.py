@@ -1,5 +1,6 @@
 """Single V1 orchestration entry point for every message."""
 
+import asyncio
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -8,16 +9,22 @@ from uuid import uuid4
 from personal_agent.application.context import ContextAssembler
 from personal_agent.application.memory_service import MemoryService
 from personal_agent.application.router import RequestRouter
-from personal_agent.domain.enums import RunStatus
+from personal_agent.domain.enums import ProgressStage, RunStatus
 from personal_agent.domain.errors import DomainError, ErrorCode
 from personal_agent.domain.models import (
     InboundMessage,
     OutboundMessage,
+    ProgressEvent,
     RunRecord,
     RuntimeRequest,
     RuntimeResult,
 )
-from personal_agent.domain.ports import AgentRuntime, MessageRepository, RunRepository
+from personal_agent.domain.ports import (
+    AgentRuntime,
+    MessageRepository,
+    ProgressReporter,
+    RunRepository,
+)
 from personal_agent.skills.registry import StaticSkillRegistry
 
 Clock = Callable[[], datetime]
@@ -66,7 +73,11 @@ class AssistantService:
         self._clock = clock
         self._id_factory = id_factory
 
-    async def handle(self, message: InboundMessage) -> OutboundMessage:
+    async def handle(
+        self,
+        message: InboundMessage,
+        progress: ProgressReporter | None = None,
+    ) -> OutboundMessage:
         self._validate(message)
         existing = await self._runs.find_by_input_message(message.user_id, message.message_id)
         if existing is not None:
@@ -98,11 +109,19 @@ class AssistantService:
                 completed_at=None,
             )
         )
+        self._report(
+            progress,
+            ProgressEvent(run_id=run_id, stage=ProgressStage.PREPARING_CONTEXT),
+        )
         try:
             context = await self._context.build(
                 user_id=message.user_id,
                 session_id=message.session_id,
                 current_message_id=message.message_id,
+            )
+            self._report(
+                progress,
+                ProgressEvent(run_id=run_id, stage=ProgressStage.CALLING_MODEL),
             )
             result = await self._runtime.run(
                 RuntimeRequest(
@@ -116,7 +135,12 @@ class AssistantService:
                     skill_name=skill.name if skill else None,
                     skill_version=skill.version if skill else None,
                     skill_instructions=skill.instructions if skill else None,
-                )
+                ),
+                progress=progress,
+            )
+            self._report(
+                progress,
+                ProgressEvent(run_id=run_id, stage=ProgressStage.SAVING_RESULT),
             )
             await self._store_explicit_fact_if_needed(message, result)
             output = OutboundMessage(
@@ -129,7 +153,18 @@ class AssistantService:
             )
             await self._messages.append(output)
             await self._runs.complete(run_id, output.message_id, output.created_at)
+            self._report(
+                progress,
+                ProgressEvent(run_id=run_id, stage=ProgressStage.COMPLETED),
+            )
             return output
+        except asyncio.CancelledError:
+            await self._runs.fail(
+                run_id,
+                ErrorCode.RUNTIME_CANCELLED.value,
+                self._clock(),
+            )
+            raise
         except DomainError as error:
             await self._runs.fail(run_id, error.code.value, self._clock())
             raise
@@ -197,3 +232,11 @@ class AssistantService:
             raise DomainError(ErrorCode.INVALID_INPUT, "message fields must not be empty")
         if len(message.content) > 64_000:
             raise DomainError(ErrorCode.INVALID_INPUT, "message is too large")
+
+    @staticmethod
+    def _report(
+        progress: ProgressReporter | None,
+        event: ProgressEvent,
+    ) -> None:
+        if progress is not None:
+            progress(event)
