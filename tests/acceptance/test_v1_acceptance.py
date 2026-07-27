@@ -138,6 +138,25 @@ async def _run_case(case: dict[str, str], case_root: Path) -> dict[str, tuple[in
                 == [(case["key"], case["new"])],
             )
 
+        if case_type == "memory_restart":
+            await application.service.handle(
+                InboundMessage(
+                    "user-a",
+                    "default",
+                    f"记住 {case['key']}={case['value']}",
+                    case["id"],
+                    datetime.now(UTC),
+                )
+            )
+            await application.close()
+            application = await _application(case_root)
+            active = await application.memory_service.list_active("user-a")
+            return _metric(
+                "memory_restart_recovery",
+                [(item.key, item.value) for item in active]
+                == [(case["key"], case["value"])],
+            )
+
         if case_type in {"delete_unconfirmed", "delete_confirmed"}:
             memory = await application.memory_service.remember_explicit(
                 user_id="user-a",
@@ -224,6 +243,7 @@ async def test_v1_acceptance_scorecard(tmp_path: Path, capsys: pytest.CaptureFix
     assert json.loads(captured.out) == scores
     assert scores["memory_write_success"] == 1.0
     assert scores["memory_update_success"] == 1.0
+    assert scores["memory_restart_recovery"] == 1.0
     assert scores["constraint_retention"] >= 0.98
     assert scores["delete_confirmation_enforced"] == 1.0
     assert scores["confirmed_delete_success"] == 1.0

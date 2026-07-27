@@ -21,6 +21,12 @@
   {"id":"memory-update-09","type":"memory_update","key":"city_09","old":"Old 09","new":"New 09"},
   {"id":"memory-update-10","type":"memory_update","key":"city_10","old":"Old 10","new":"New 10"},
 
+  {"id":"memory-restart-01","type":"memory_restart","key":"restart_01","value":"Persisted 01"},
+  {"id":"memory-restart-02","type":"memory_restart","key":"restart_02","value":"Persisted 02"},
+  {"id":"memory-restart-03","type":"memory_restart","key":"restart_03","value":"Persisted 03"},
+  {"id":"memory-restart-04","type":"memory_restart","key":"restart_04","value":"Persisted 04"},
+  {"id":"memory-restart-05","type":"memory_restart","key":"restart_05","value":"Persisted 05"},
+
   {"id":"rolling-01","type":"rolling_retention","suffix":"01"},
   {"id":"rolling-02","type":"rolling_retention","suffix":"02"},
   {"id":"rolling-03","type":"rolling_retention","suffix":"03"},
