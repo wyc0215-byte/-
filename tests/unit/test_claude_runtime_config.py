@@ -177,6 +177,49 @@ async def test_sdk_messages_are_converted_without_real_model(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_runtime_reports_only_registered_tool_metadata(tmp_path: Path) -> None:
+    from personal_agent.domain.enums import ProgressStage, RiskLevel
+    from personal_agent.domain.models import ProgressEvent
+
+    async def fake_query(
+        *,
+        prompt: str,
+        options: object,
+    ) -> AsyncIterator[object]:
+        del prompt, options
+        yield FakeAssistantMessage(
+            [
+                FakeToolBlock(
+                    "tool-1",
+                    "mcp__personal_agent__current_time",
+                    {"timezone": "Asia/Shanghai", "secret": "must-not-escape"},
+                )
+            ]
+        )
+        yield FakeAssistantMessage([FakeTextBlock("done")])
+        yield FakeResultMessage(result="done", session_id="provider-session")
+
+    runtime = _runtime(tmp_path, fake_query)
+    events: list[ProgressEvent] = []
+
+    await runtime.run(  # type: ignore[attr-defined]
+        _request(ExecutionMode.REACT, "现在几点？"),
+        progress=events.append,
+    )
+
+    assert [(event.stage, event.tool_name, event.tool_risk) for event in events] == [
+        (
+            ProgressStage.EXECUTING_TOOL,
+            "current_time",
+            RiskLevel.READ_ONLY,
+        ),
+        (ProgressStage.CALLING_MODEL, None, None),
+    ]
+    assert "Asia/Shanghai" not in repr(events)
+    assert "must-not-escape" not in repr(events)
+
+
+@pytest.mark.asyncio
 async def test_sdk_exception_becomes_domain_error(tmp_path: Path) -> None:
     async def failing_query(
         *,

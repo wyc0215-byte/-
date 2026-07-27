@@ -12,8 +12,9 @@ from claude_agent_sdk import (
 from claude_agent_sdk import query as sdk_query
 from claude_agent_sdk import tool as sdk_tool
 
+from personal_agent.domain.enums import ProgressStage
 from personal_agent.domain.errors import DomainError, ErrorCode
-from personal_agent.domain.models import RuntimeRequest, RuntimeResult
+from personal_agent.domain.models import ProgressEvent, RuntimeRequest, RuntimeResult
 from personal_agent.domain.ports import ProgressReporter
 from personal_agent.tools.registry import ToolDefinition, ToolRegistry
 
@@ -165,14 +166,26 @@ class ClaudeAgentRuntime:
         request: RuntimeRequest,
         progress: ProgressReporter | None = None,
     ) -> RuntimeResult:
-        del progress
         text_parts: list[str] = []
         fallback_result = ""
         provider_session_id: str | None = None
         tool_events: list[dict[str, Any]] = []
         try:
+            approved_tools = {
+                f"mcp__{_SERVER_NAME}__{definition.name}": definition
+                for definition in self._definitions_for(request)
+            }
+            tool_in_progress = False
             options = self.build_options(request)
             async for message in self._query(prompt=request.user_content, options=options):
+                if tool_in_progress and progress is not None:
+                    progress(
+                        ProgressEvent(
+                            run_id=request.run_id,
+                            stage=ProgressStage.CALLING_MODEL,
+                        )
+                    )
+                    tool_in_progress = False
                 session_id = getattr(message, "session_id", None)
                 if isinstance(session_id, str):
                     provider_session_id = session_id
@@ -206,6 +219,17 @@ class ClaudeAgentRuntime:
                                 "input": tool_input,
                             }
                         )
+                        definition = approved_tools.get(name)
+                        if definition is not None and progress is not None:
+                            progress(
+                                ProgressEvent(
+                                    run_id=request.run_id,
+                                    stage=ProgressStage.EXECUTING_TOOL,
+                                    tool_name=definition.name,
+                                    tool_risk=definition.risk_level,
+                                )
+                            )
+                            tool_in_progress = True
         except DomainError:
             raise
         except TimeoutError as error:
