@@ -3,6 +3,7 @@ import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import pytest
 from pydantic import SecretStr
 from typer.testing import CliRunner
 
@@ -45,6 +46,28 @@ def test_doctor_reports_readiness_without_secret_values(tmp_path: Path) -> None:
     assert "database: ready" in result.stdout
     assert "workspace: ready" in result.stdout
     assert token not in result.stdout
+    asyncio.run(application.close())  # type: ignore[attr-defined]
+
+
+def test_doctor_accepts_enterprise_gateway_without_printing_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from personal_agent.cli.main import create_cli
+
+    application = _application(tmp_path)
+    gateway_url = "https://gateway.example"
+    gateway_token = "private-gateway-token"
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", gateway_url)
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", gateway_token)
+
+    result = CliRunner().invoke(create_cli(_factory(application)), ["doctor"])
+
+    assert result.exit_code == 0
+    assert "claude credentials: configured" in result.stdout
+    assert gateway_url not in result.stdout
+    assert gateway_token not in result.stdout
     asyncio.run(application.close())  # type: ignore[attr-defined]
 
 

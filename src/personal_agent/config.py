@@ -1,10 +1,28 @@
 """Environment-backed application settings."""
 
+import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _has_environment_value(value: str | None) -> bool:
+    return bool(value and value.strip())
+
+
+def claude_credentials_configured(
+    environment: Mapping[str, str] | None = None,
+) -> bool:
+    """Return whether a complete direct or enterprise credential mode is set."""
+    source = os.environ if environment is None else environment
+    direct_ready = _has_environment_value(source.get("ANTHROPIC_API_KEY"))
+    gateway_ready = _has_environment_value(
+        source.get("ANTHROPIC_BASE_URL")
+    ) and _has_environment_value(source.get("ANTHROPIC_AUTH_TOKEN"))
+    return direct_ready or gateway_ready
 
 
 class Settings(BaseSettings):

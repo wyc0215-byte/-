@@ -1,7 +1,6 @@
 """CLI commands backed by the same application bootstrap as the API."""
 
 import asyncio
-import os
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -13,6 +12,7 @@ from sqlalchemy import text
 
 from personal_agent.api.app import create_app
 from personal_agent.bootstrap import Application, build_application
+from personal_agent.config import claude_credentials_configured
 from personal_agent.domain.models import InboundMessage
 
 ApplicationFactory = Callable[[], Coroutine[Any, Any, Application]]
@@ -34,7 +34,7 @@ def create_cli(application_factory: ApplicationFactory = build_application) -> t
             async with application.database.session_factory() as session:
                 database_ready = (await session.scalar(text("SELECT 1"))) == 1
             workspace_ready = application.settings.workspace_root.is_dir()
-            claude_ready = bool(os.environ.get("ANTHROPIC_API_KEY"))
+            claude_ready = claude_credentials_configured()
             return database_ready, workspace_ready, claude_ready
 
         database_ready, workspace_ready, claude_ready = asyncio.run(inspect())
