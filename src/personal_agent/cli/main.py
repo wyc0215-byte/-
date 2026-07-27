@@ -12,7 +12,9 @@ from sqlalchemy import text
 
 from personal_agent.api.app import create_app
 from personal_agent.bootstrap import Application, build_application
+from personal_agent.cli.progress import ProgressFactory, rich_progress_session
 from personal_agent.config import claude_credentials_configured
+from personal_agent.domain.errors import DomainError
 from personal_agent.domain.models import InboundMessage
 
 ApplicationFactory = Callable[[], Coroutine[Any, Any, Application]]
@@ -22,7 +24,11 @@ def _load(factory: ApplicationFactory) -> Application:
     return asyncio.run(factory())
 
 
-def create_cli(application_factory: ApplicationFactory = build_application) -> typer.Typer:
+def create_cli(
+    application_factory: ApplicationFactory = build_application,
+    *,
+    progress_factory: ProgressFactory = rich_progress_session,
+) -> typer.Typer:
     cli = typer.Typer(no_args_is_help=True)
     memories_cli = typer.Typer(no_args_is_help=True)
     cli.add_typer(memories_cli, name="memories")
@@ -63,17 +69,27 @@ def create_cli(application_factory: ApplicationFactory = build_application) -> t
             content = typer.prompt("you")
             if content.strip().casefold() in {"/exit", "exit", "quit"}:
                 return
-            output = asyncio.run(
-                application.service.handle(
-                    InboundMessage(
-                        user_id=user_id,
-                        session_id=session,
-                        content=content,
-                        message_id=uuid4().hex,
-                        created_at=datetime.now(UTC),
-                    )
-                )
+            inbound = InboundMessage(
+                user_id=user_id,
+                session_id=session,
+                content=content,
+                message_id=uuid4().hex,
+                created_at=datetime.now(UTC),
             )
+            try:
+                with progress_factory() as report:
+                    output = asyncio.run(
+                        application.service.handle(
+                            inbound,
+                            progress=report,
+                        )
+                    )
+            except KeyboardInterrupt:
+                typer.echo("请求已取消")
+                continue
+            except DomainError as error:
+                typer.echo(f"请求失败 [{error.code.value}]: {error}", err=True)
+                continue
             typer.echo(output.content)
 
     @memories_cli.command("list")
@@ -94,17 +110,27 @@ def create_cli(application_factory: ApplicationFactory = build_application) -> t
         if "=" not in fact:
             raise typer.BadParameter("fact must use key=value")
         application = _load(application_factory)
-        output = asyncio.run(
-            application.service.handle(
-                InboundMessage(
-                    user_id=user_id,
-                    session_id=session,
-                    content=f"记住 {fact}",
-                    message_id=uuid4().hex,
-                    created_at=datetime.now(UTC),
-                )
-            )
+        inbound = InboundMessage(
+            user_id=user_id,
+            session_id=session,
+            content=f"记住 {fact}",
+            message_id=uuid4().hex,
+            created_at=datetime.now(UTC),
         )
+        try:
+            with progress_factory() as report:
+                output = asyncio.run(
+                    application.service.handle(
+                        inbound,
+                        progress=report,
+                    )
+                )
+        except KeyboardInterrupt:
+            typer.echo("请求已取消")
+            raise typer.Exit(code=130) from None
+        except DomainError as error:
+            typer.echo(f"请求失败 [{error.code.value}]: {error}", err=True)
+            raise typer.Exit(code=1) from None
         typer.echo(output.content)
 
     @memories_cli.command("forget")
