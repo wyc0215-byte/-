@@ -53,6 +53,15 @@ def test_descriptor_is_frozen_and_validates_budgets() -> None:
         CapabilityDescriptor(
             **{**item.__dict__, "preview_budget_bytes": item.result_budget_bytes + 1}
         )
+    with pytest.raises(ValueError, match="external item"):
+        CapabilityDescriptor(
+            **{
+                **item.__dict__,
+                "external_item_budget_bytes": item.external_aggregate_budget_bytes + 1,
+            }
+        )
+    with pytest.raises(ValueError, match="external_item_budget_bytes"):
+        CapabilityDescriptor(**{**item.__dict__, "external_item_budget_bytes": 0})
 
 
 def test_invocation_repr_does_not_include_arguments() -> None:

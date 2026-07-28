@@ -69,6 +69,26 @@ def test_governor_rejects_mismatched_external_hash() -> None:
     assert result.reason_code == "external_content_hash_mismatch"
 
 
+def test_governor_checks_external_limits_before_output_schema() -> None:
+    result = ResultGovernor().govern(
+        descriptor(),
+        invocation(),
+        RawCapabilityResult({"wrong": "schema"}, (external("a" * 16), external("b" * 16))),
+    )
+    assert result.reason_code == "external_content_aggregate_budget_exceeded"
+    assert result.stable_reference is None
+
+
+def test_governor_rejects_oversized_item_before_schema() -> None:
+    result = ResultGovernor().govern(
+        descriptor(),
+        invocation(),
+        RawCapabilityResult({"wrong": "schema"}, (external("x" * 17),)),
+    )
+    assert result.reason_code == "external_content_item_budget_exceeded"
+    assert result.stable_reference is None
+
+
 def test_governor_enforces_aggregate_budget_and_redacts() -> None:
     aggregate = ResultGovernor().govern(
         descriptor(),

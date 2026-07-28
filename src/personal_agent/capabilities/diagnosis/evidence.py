@@ -52,12 +52,16 @@ class TrustedLocalEvidenceRegistry:
         )
 
     def read_many(
-        self, evidence_ids: tuple[str, ...], *, aggregate_budget_bytes: int
+        self,
+        evidence_ids: tuple[str, ...],
+        *,
+        item_budget_bytes: int,
+        aggregate_budget_bytes: int,
     ) -> tuple[ExternalContent, ...]:
         items: list[ExternalContent] = []
         total = 0
         for evidence_id in evidence_ids:
-            item = self.read(evidence_id)
+            item = self.read(evidence_id, item_budget_bytes=item_budget_bytes)
             total += len((item.content or "").encode())
             if total > aggregate_budget_bytes:
                 raise ValueError("evidence aggregate budget exceeded")

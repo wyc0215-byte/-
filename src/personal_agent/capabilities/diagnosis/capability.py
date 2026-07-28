@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..models import CapabilityInvocation, RawCapabilityResult
+from ..models import CapabilityDescriptor, CapabilityInvocation, RawCapabilityResult
 from .evidence import TrustedLocalEvidenceRegistry
 
 
@@ -16,12 +16,22 @@ def validate_diagnosis(invocation: CapabilityInvocation) -> None:
         raise ValueError("evidence_ids must be a non-empty tuple of registered IDs")
 
 
-def diagnosis_handler(registry: TrustedLocalEvidenceRegistry):
+def diagnosis_handler(
+    registry: TrustedLocalEvidenceRegistry,
+    descriptor: CapabilityDescriptor,
+):
+    if not descriptor.produces_external_content:
+        raise ValueError("diagnosis descriptor must declare external content")
+
     async def handle(invocation: CapabilityInvocation) -> RawCapabilityResult:
         evidence_ids = invocation.arguments["evidence_ids"]
         if not isinstance(evidence_ids, tuple):
             raise ValueError("invalid evidence IDs")
-        items = registry.read_many(evidence_ids, aggregate_budget_bytes=256 * 1024)
+        items = registry.read_many(
+            evidence_ids,
+            item_budget_bytes=descriptor.external_item_budget_bytes,
+            aggregate_budget_bytes=descriptor.external_aggregate_budget_bytes,
+        )
         return RawCapabilityResult(
             content={
                 "diagnosis": "local evidence reviewed",
