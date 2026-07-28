@@ -86,6 +86,11 @@ class InMemoryCapabilityJournal:
     def persist_terminal(self, invocation_id: str, result: CapabilityResult) -> None:
         self._entry_for_id(invocation_id).result = result
 
+    def replace_terminal_after_audit_failure(
+        self, invocation_id: str, result: CapabilityResult
+    ) -> None:
+        self._entry_for_id(invocation_id).result = result
+
     def append_audit(self, event: AuditEvent) -> None:
         self.audit_events.append(event)
 

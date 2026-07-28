@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Protocol
 
 
 class RiskLevel(StrEnum):
@@ -198,6 +199,22 @@ class AuditEvent:
     invocation_id: str
     event_type: str
     reason_code: str
+
+
+class UnrecoverableAuditFailure(RuntimeError):
+    def __init__(self, correlation_id: str, event_type: str) -> None:
+        self.correlation_id = correlation_id
+        self.event_type = event_type
+        self.reason_code = "audit_failed"
+        super().__init__(f"audit failure: {event_type}")
+
+
+class DiscoveryAuditFailure(UnrecoverableAuditFailure):
+    """Raised when a discovery deny cannot be safely audited."""
+
+
+class EmergencyFaultSink(Protocol):
+    def record(self, failure: UnrecoverableAuditFailure) -> None: ...
 
 
 @dataclass(frozen=True)

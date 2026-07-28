@@ -13,14 +13,22 @@ from .models import (
     AuthorizationSnapshot,
     CapabilityInvocation,
     CapabilityResult,
+    DiscoveryAuditFailure,
     DiscoveryRequest,
+    EmergencyFaultSink,
     ExecutionEnvironment,
     PolicyDecision,
     ReconciliationRecord,
     TerminalStatus,
+    UnrecoverableAuditFailure,
 )
 from .policy import CapabilityPolicy
 from .result_governance import ResultGovernor
+
+
+class _NoOpEmergencyFaultSink:
+    def record(self, failure: UnrecoverableAuditFailure) -> None:
+        del failure
 
 
 class CapabilityExecutor:
@@ -32,6 +40,8 @@ class CapabilityExecutor:
         governor: ResultGovernor,
         approvals: InMemoryCapabilityApproval | None = None,
         hooks: TrustedHookRegistry | None = None,
+        *,
+        emergency_fault_sink: EmergencyFaultSink | None = None,
     ) -> None:
         self._catalog = catalog
         self._policy = policy
@@ -39,6 +49,7 @@ class CapabilityExecutor:
         self._governor = governor
         self._approvals = approvals or InMemoryCapabilityApproval()
         self._hooks = hooks or TrustedHookRegistry()
+        self._emergency_fault_sink = emergency_fault_sink or _NoOpEmergencyFaultSink()
 
     async def discover(self, request: DiscoveryRequest) -> tuple[object, ...]:
         visible: list[object] = []
@@ -50,10 +61,10 @@ class CapabilityExecutor:
             )
             if resolution.decision is PolicyDecision.ALLOW:
                 visible.append(descriptor)
-            else:
-                self._journal.append_audit(
-                    AuditEvent(request.request_id, "discovery_deny", resolution.reason_code)
-                )
+                continue
+            event = AuditEvent(request.request_id, "discovery_deny", resolution.reason_code)
+            if not self._append_audit_or_fault(request.request_id, event):
+                raise DiscoveryAuditFailure(request.request_id, event.event_type)
         return tuple(visible)
 
     async def execute(
@@ -77,30 +88,46 @@ class CapabilityExecutor:
             )
         except UnknownCapabilityError:
             return await self._terminal(
-                invocation, TerminalStatus.UNKNOWN_CAPABILITY, "unknown_capability"
+                invocation, _result(TerminalStatus.UNKNOWN_CAPABILITY, "unknown_capability")
             )
         if invocation.capability_id not in invocation.allowed_capability_ids:
             return await self._terminal(
-                invocation, TerminalStatus.DENIED, "invocation_allowlist_deny"
+                invocation, _result(TerminalStatus.DENIED, "invocation_allowlist_deny")
             )
         schema_error = _validate_schema(definition.descriptor.input_schema, invocation.arguments)
         if schema_error is not None:
-            return await self._terminal(invocation, TerminalStatus.SCHEMA_FAILED, schema_error)
+            return await self._terminal(
+                invocation, _result(TerminalStatus.SCHEMA_FAILED, schema_error)
+            )
         try:
             if definition.semantic_validator is not None:
                 definition.semantic_validator(invocation)
         except ValueError as error:
-            return await self._terminal(invocation, TerminalStatus.SEMANTIC_FAILED, str(error))
+            return await self._terminal(
+                invocation, _result(TerminalStatus.SEMANTIC_FAILED, str(error))
+            )
         try:
             restricted = await self._hooks.run_pre(invocation)
         except (TimeoutError, ValueError):
-            return await self._terminal(invocation, TerminalStatus.SYSTEM_FAULT, "pre_hook_failed")
+            return await self._terminal(
+                invocation, _result(TerminalStatus.SYSTEM_FAULT, "pre_hook_failed")
+            )
         if restricted is None:
-            return await self._terminal(invocation, TerminalStatus.DENIED, "pre_hook_denied")
+            return await self._terminal(
+                invocation, _result(TerminalStatus.DENIED, "pre_hook_denied")
+            )
         resolution = self._policy.for_invocation(restricted)
-        await self._audit(restricted, "policy_" + resolution.decision.value, resolution.reason_code)
+        policy_event = AuditEvent(
+            restricted.invocation_id,
+            "policy_" + resolution.decision.value,
+            resolution.reason_code,
+        )
+        if not self._append_audit_or_fault(restricted.invocation_id, policy_event):
+            return await self._terminal_fault(restricted)
         if resolution.decision is PolicyDecision.DENY:
-            return await self._terminal(restricted, TerminalStatus.DENIED, resolution.reason_code)
+            return await self._terminal(
+                restricted, _result(TerminalStatus.DENIED, resolution.reason_code)
+            )
         input_hash = normalized_input_hash(restricted)
         approval_id: str | None = None
         if resolution.decision is PolicyDecision.ASK:
@@ -109,7 +136,8 @@ class CapabilityExecutor:
                 or not restricted.interactive
             ):
                 return await self._terminal(
-                    restricted, TerminalStatus.APPROVAL_UNAVAILABLE, "approval_unavailable"
+                    restricted,
+                    _result(TerminalStatus.APPROVAL_UNAVAILABLE, "approval_unavailable"),
                 )
             authorized = self._approvals.authorize(
                 restricted,
@@ -119,11 +147,22 @@ class CapabilityExecutor:
             )
             if not authorized.allowed:
                 return await self._terminal(
-                    restricted, TerminalStatus.APPROVAL_UNAVAILABLE, authorized.reason_code
+                    restricted,
+                    _result(TerminalStatus.APPROVAL_UNAVAILABLE, authorized.reason_code),
                 )
             approval_id = authorized.approval_id
         try:
             self._journal.persist_intent(restricted, normalized_input_hash=input_hash)
+        except Exception:
+            return await self._terminal(
+                restricted, _result(TerminalStatus.SYSTEM_FAULT, "intent_persistence_failed")
+            )
+        if not self._append_audit_or_fault(
+            restricted.invocation_id,
+            AuditEvent(restricted.invocation_id, "intent_persisted", "persisted"),
+        ):
+            return await self._terminal_fault(restricted)
+        try:
             self._journal.persist_authorization(
                 AuthorizationSnapshot(
                     restricted.invocation_id,
@@ -134,63 +173,127 @@ class CapabilityExecutor:
                     self._hooks.versions,
                 )
             )
-            await self._audit(restricted, "authorization_snapshot", "persisted")
         except Exception:
             return await self._terminal(
-                restricted, TerminalStatus.SYSTEM_FAULT, "intent_persistence_failed"
+                restricted,
+                _result(TerminalStatus.SYSTEM_FAULT, "authorization_persistence_failed"),
             )
+        if not self._append_audit_or_fault(
+            restricted.invocation_id,
+            AuditEvent(restricted.invocation_id, "authorization_snapshot", "persisted"),
+        ):
+            return await self._terminal_fault(restricted)
+        execute_started_event = AuditEvent(
+            restricted.invocation_id, "execute_started", "started"
+        )
+        if not self._append_audit_or_fault(restricted.invocation_id, execute_started_event):
+            return await self._terminal_fault(restricted)
         try:
-            await self._audit(restricted, "execute_started", "started")
             raw = await asyncio.wait_for(
                 definition.handler(restricted), timeout=definition.descriptor.timeout_seconds
             )
         except TimeoutError:
-            return await self._terminal(restricted, TerminalStatus.TIMED_OUT, "execution_timeout")
+            return await self._terminal(
+                restricted, _result(TerminalStatus.TIMED_OUT, "execution_timeout")
+            )
         except PermissionError:
             return await self._terminal(
-                restricted, TerminalStatus.AUTHENTICATION_ERROR, "authentication_error"
+                restricted,
+                _result(TerminalStatus.AUTHENTICATION_ERROR, "authentication_error"),
             )
         except ConnectionError:
             return await self._terminal(
-                restricted, TerminalStatus.CONNECTOR_ERROR, "connector_error"
+                restricted, _result(TerminalStatus.CONNECTOR_ERROR, "connector_error")
             )
         except asyncio.CancelledError:
-            return await self._terminal(restricted, TerminalStatus.CANCELLED, "cancelled")
+            return await self._terminal(
+                restricted, _result(TerminalStatus.CANCELLED, "cancelled")
+            )
         except Exception:
             return await self._terminal(
-                restricted, TerminalStatus.EXECUTION_FAILED, "execution_failed"
+                restricted, _result(TerminalStatus.EXECUTION_FAILED, "execution_failed")
             )
+        if not self._append_audit_or_fault(
+            restricted.invocation_id,
+            AuditEvent(restricted.invocation_id, "execute_completed", "completed"),
+        ):
+            return await self._terminal_fault(restricted)
         governed = self._governor.govern(definition.descriptor, restricted, raw)
         if governed.terminal_status is not TerminalStatus.COMPLETED:
-            return await self._terminal(restricted, governed.terminal_status, governed.reason_code)
+            return await self._terminal(restricted, governed)
+        if not self._append_audit_or_fault(
+            restricted.invocation_id,
+            AuditEvent(restricted.invocation_id, "result_governed", "completed"),
+        ):
+            return await self._terminal_fault(restricted)
         try:
             await self._hooks.run_post(governed)
         except (TimeoutError, ValueError):
-            return await self._terminal(restricted, TerminalStatus.SYSTEM_FAULT, "post_hook_failed")
-        return await self._terminal(restricted, TerminalStatus.COMPLETED, "completed", governed)
+            return await self._terminal(
+                restricted, _result(TerminalStatus.SYSTEM_FAULT, "post_hook_failed")
+            )
+        return await self._terminal(restricted, governed)
 
-    async def _audit(
-        self, invocation: CapabilityInvocation, event_type: str, reason_code: str
-    ) -> None:
-        self._journal.append_audit(AuditEvent(invocation.invocation_id, event_type, reason_code))
+    async def _terminal_fault(self, invocation: CapabilityInvocation) -> CapabilityResult:
+        return await self._terminal(
+            invocation,
+            _result(TerminalStatus.SYSTEM_FAULT, "audit_failed", invocation.invocation_order),
+        )
 
     async def _terminal(
-        self,
-        invocation: CapabilityInvocation,
-        status: TerminalStatus,
-        reason_code: str,
-        result: CapabilityResult | None = None,
+        self, invocation: CapabilityInvocation, terminal: CapabilityResult
     ) -> CapabilityResult:
-        terminal = result or _result(status, reason_code, invocation.invocation_order)
         try:
             self._journal.persist_terminal(invocation.invocation_id, terminal)
-            await self._audit(invocation, "terminal", terminal.reason_code)
         except Exception:
-            self._journal.enqueue_reconciliation(
-                ReconciliationRecord(invocation.invocation_id, "terminal_persistence_failed")
+            self._report_audit_fault(invocation.invocation_id, "terminal_persisted")
+            return _result(
+                TerminalStatus.SYSTEM_FAULT,
+                "terminal_persistence_failed",
+                invocation.invocation_order,
             )
-            return _result(TerminalStatus.SYSTEM_FAULT, "terminal_persistence_failed")
+        event = AuditEvent(invocation.invocation_id, "terminal_persisted", terminal.reason_code)
+        if not self._append_audit_or_fault(invocation.invocation_id, event):
+            return self._replace_terminal_with_audit_fault(invocation)
+        legacy_event = AuditEvent(invocation.invocation_id, "terminal", terminal.reason_code)
+        if not self._append_audit_or_fault(invocation.invocation_id, legacy_event):
+            return self._replace_terminal_with_audit_fault(invocation)
         return terminal
+
+    def _replace_terminal_with_audit_fault(
+        self, invocation: CapabilityInvocation
+    ) -> CapabilityResult:
+        fault = _result(TerminalStatus.SYSTEM_FAULT, "audit_failed", invocation.invocation_order)
+        try:
+            self._journal.replace_terminal_after_audit_failure(invocation.invocation_id, fault)
+        except Exception as error:
+            self._report_audit_fault(invocation.invocation_id, "terminal_persisted")
+            raise UnrecoverableAuditFailure(
+                invocation.invocation_id, "terminal_persisted"
+            ) from error
+        return fault
+
+    def _append_audit_or_fault(self, correlation_id: str, event: AuditEvent) -> bool:
+        try:
+            self._journal.append_audit(event)
+            return True
+        except Exception:
+            self._report_audit_fault(correlation_id, event.event_type)
+            return False
+
+    def _report_audit_fault(self, correlation_id: str, event_type: str) -> None:
+        failure = UnrecoverableAuditFailure(correlation_id, event_type)
+        try:
+            self._journal.enqueue_reconciliation(
+                ReconciliationRecord(correlation_id, "audit_failed")
+            )
+        except Exception:
+            pass
+        try:
+            self._emergency_fault_sink.record(failure)
+        except Exception as error:
+            raise UnrecoverableAuditFailure(correlation_id, event_type) from error
+
 
 
 def _validate_schema(schema: object, arguments: object) -> str | None:

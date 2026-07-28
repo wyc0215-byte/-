@@ -3,10 +3,14 @@ from datetime import UTC, datetime
 import pytest
 
 from personal_agent.capabilities.catalog import CapabilityCatalog, UnknownCapabilityError
+from personal_agent.capabilities.executor import CapabilityExecutor
+from personal_agent.capabilities.journal import InMemoryCapabilityJournal
 from personal_agent.capabilities.models import (
+    AuditEvent,
     CapabilityDefinition,
     CapabilityDescriptor,
     CapabilityInvocation,
+    DiscoveryAuditFailure,
     DiscoveryRequest,
     ExecutionEnvironment,
     PolicyDecision,
@@ -15,6 +19,7 @@ from personal_agent.capabilities.models import (
     RiskLevel,
 )
 from personal_agent.capabilities.policy import CapabilityPolicy
+from personal_agent.capabilities.result_governance import ResultGovernor
 
 
 async def handler(invocation: CapabilityInvocation) -> RawCapabilityResult:
@@ -85,3 +90,55 @@ def test_policy_is_default_deny_and_independent_per_phase() -> None:
     assert policy.for_invocation(invocation()).decision is PolicyDecision.ALLOW
     assert calls == [True, True]
     assert CapabilityPolicy().for_invocation(invocation()).decision is PolicyDecision.DENY
+
+
+@pytest.mark.asyncio
+async def test_discovery_deny_is_audited() -> None:
+    journal = InMemoryCapabilityJournal()
+    policy = CapabilityPolicy(
+        lambda *_: PolicyResolution(PolicyDecision.DENY, "scope", "denied", "test")
+    )
+    executor = CapabilityExecutor(
+        CapabilityCatalog((definition(),)), policy, journal, ResultGovernor()
+    )
+    request = DiscoveryRequest(
+        "discovery-1",
+        "run-1",
+        "user-a",
+        ("local.one",),
+        ExecutionEnvironment.INTERACTIVE,
+    )
+
+    visible = await executor.discover(request)
+
+    assert visible == ()
+    assert "discovery_deny" in {event.event_type for event in journal.audit_events}
+
+
+@pytest.mark.asyncio
+async def test_discovery_audit_failure_raises_and_reconciles() -> None:
+    class FailingJournal(InMemoryCapabilityJournal):
+        def append_audit(self, event: AuditEvent) -> None:
+            if event.event_type == "discovery_deny":
+                raise OSError("audit unavailable")
+            super().append_audit(event)
+
+    journal = FailingJournal()
+    policy = CapabilityPolicy(
+        lambda *_: PolicyResolution(PolicyDecision.DENY, "scope", "denied", "test")
+    )
+    executor = CapabilityExecutor(
+        CapabilityCatalog((definition(),)), policy, journal, ResultGovernor()
+    )
+    request = DiscoveryRequest(
+        "discovery-1",
+        "run-1",
+        "user-a",
+        ("local.one",),
+        ExecutionEnvironment.INTERACTIVE,
+    )
+
+    with pytest.raises(DiscoveryAuditFailure):
+        await executor.discover(request)
+    assert journal.reconciliation[0].invocation_id == "discovery-1"
+    assert journal.reconciliation[0].reason_code == "audit_failed"

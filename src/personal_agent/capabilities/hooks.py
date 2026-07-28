@@ -37,8 +37,8 @@ class TrustedHookRegistry:
         pre_hooks: tuple[TrustedPreHookDefinition, ...] = (),
         post_hooks: tuple[TrustedPostHookDefinition, ...] = (),
     ) -> None:
-        identifiers = [f"pre:{item.hook_id}@{item.version}" for item in pre_hooks]
-        identifiers.extend(f"post:{item.hook_id}@{item.version}" for item in post_hooks)
+        identifiers = [f"{item.hook_id}@{item.version}" for item in pre_hooks]
+        identifiers.extend(f"{item.hook_id}@{item.version}" for item in post_hooks)
         if len(identifiers) != len(set(identifiers)):
             raise ValueError("duplicate trusted hook ID/version")
         self._pre_hooks = pre_hooks
