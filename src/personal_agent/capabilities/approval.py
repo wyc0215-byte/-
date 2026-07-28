@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from secrets import token_urlsafe
+from hmac import compare_digest
+from secrets import token_bytes, token_urlsafe
 
 from .models import ApprovalGrant, ApprovalResolution, CapabilityInvocation
 
@@ -13,6 +14,7 @@ from .models import ApprovalGrant, ApprovalResolution, CapabilityInvocation
 @dataclass
 class _ApprovalBinding:
     approval_id: str
+    token_salt: bytes
     token_hash: str
     user_id: str
     run_id: str
@@ -22,7 +24,8 @@ class _ApprovalBinding:
     normalized_scope: str
     normalized_input_hash: str
     expires_at: datetime
-    consumed: bool = False
+    status: str = "pending"
+    consumed_at: datetime | None = None
 
 
 class InMemoryCapabilityApproval:
@@ -39,9 +42,11 @@ class InMemoryCapabilityApproval:
     ) -> ApprovalGrant:
         token = token_urlsafe(32)
         approval_id = token_urlsafe(12)
+        token_salt = token_bytes(32)
         self._bindings[approval_id] = _ApprovalBinding(
             approval_id=approval_id,
-            token_hash=sha256(token.encode()).hexdigest(),
+            token_salt=token_salt,
+            token_hash=_token_hash(token_salt, token),
             user_id=invocation.user_id,
             run_id=invocation.run_id,
             invocation_id=invocation.invocation_id,
@@ -63,17 +68,21 @@ class InMemoryCapabilityApproval:
     ) -> ApprovalResolution:
         if presented_token is None:
             return ApprovalResolution(False, None, "approval_token_missing")
-        token_hash = sha256(presented_token.encode()).hexdigest()
         for binding in self._bindings.values():
-            if binding.token_hash != token_hash:
+            candidate_hash = _token_hash(binding.token_salt, presented_token)
+            if not compare_digest(binding.token_hash, candidate_hash):
                 continue
-            if binding.consumed:
+            if binding.status == "approved":
                 return ApprovalResolution(False, binding.approval_id, "approval_consumed")
+            if binding.status == "expired":
+                return ApprovalResolution(False, binding.approval_id, "approval_expired")
             if binding.expires_at <= datetime.now(UTC):
+                binding.status = "expired"
                 return ApprovalResolution(False, binding.approval_id, "approval_expired")
             if not self._matches(binding, invocation, normalized_scope, normalized_input_hash):
                 return ApprovalResolution(False, binding.approval_id, "approval_binding_mismatch")
-            binding.consumed = True
+            binding.status = "approved"
+            binding.consumed_at = datetime.now(UTC)
             return ApprovalResolution(True, binding.approval_id, "approval_granted")
         return ApprovalResolution(False, None, "approval_token_invalid")
 
@@ -93,3 +102,7 @@ class InMemoryCapabilityApproval:
             and binding.normalized_scope == normalized_scope
             and binding.normalized_input_hash == normalized_input_hash
         )
+
+
+def _token_hash(token_salt: bytes, token: str) -> str:
+    return sha256(token_salt + token.encode()).hexdigest()

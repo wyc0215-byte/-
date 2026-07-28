@@ -1,7 +1,8 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from personal_agent.capabilities.approval import InMemoryCapabilityApproval
 from personal_agent.capabilities.catalog import CapabilityCatalog
 from personal_agent.capabilities.executor import CapabilityExecutor
 from personal_agent.capabilities.hooks import TrustedHookRegistry, TrustedPreHookDefinition
@@ -45,6 +46,7 @@ def executor(
     calls: list[str] | None = None,
     journal: InMemoryCapabilityJournal | None = None,
     hooks: TrustedHookRegistry | None = None,
+    approvals: InMemoryCapabilityApproval | None = None,
 ) -> CapabilityExecutor:
     async def handler(item: CapabilityInvocation) -> RawCapabilityResult:
         del item
@@ -77,6 +79,7 @@ def executor(
         CapabilityPolicy(rule),
         journal or InMemoryCapabilityJournal(),
         ResultGovernor(),
+        approvals=approvals,
         hooks=hooks,
     )
 
@@ -124,6 +127,83 @@ async def test_executor_persists_consistent_pre_execution_snapshot() -> None:
     assert "authorization_snapshot" in {event.event_type for event in stored.audit_events}
     assert "raw-input-secret" not in repr(stored)
     assert item.idempotency_key not in repr(stored)
+
+
+@pytest.mark.asyncio
+async def test_interactive_ask_persists_opaque_approval_id() -> None:
+    calls: list[str] = []
+    journal = InMemoryCapabilityJournal()
+    approvals = InMemoryCapabilityApproval()
+    item = invocation()
+    grant = approvals.create(
+        item,
+        normalized_scope="scope",
+        normalized_input_hash=normalized_input_hash(item),
+        expires_after=timedelta(minutes=1),
+    )
+
+    result = await executor(
+        decision=PolicyDecision.ASK,
+        calls=calls,
+        journal=journal,
+        approvals=approvals,
+    ).execute(item, approval_token=grant.token)
+
+    snapshot = journal.snapshot_for(item.invocation_id)
+    assert result.terminal_status is TerminalStatus.COMPLETED
+    assert calls == ["called"]
+    assert snapshot.authorization is not None
+    assert snapshot.authorization.policy_decision is PolicyDecision.ASK
+    assert snapshot.authorization.approval_id == grant.approval_id
+    assert grant.token not in repr(snapshot)
+    assert "token_hash" not in repr(snapshot)
+    assert approvals.authorize(
+        item,
+        normalized_scope="scope",
+        normalized_input_hash=normalized_input_hash(item),
+        presented_token=grant.token,
+    ).reason_code == "approval_consumed"
+
+
+@pytest.mark.asyncio
+async def test_interactive_ask_rejects_tampered_input_without_consuming_grant() -> None:
+    calls: list[str] = []
+    approvals = InMemoryCapabilityApproval()
+    original = invocation()
+    grant = approvals.create(
+        original,
+        normalized_scope="scope",
+        normalized_input_hash=normalized_input_hash(original),
+        expires_after=timedelta(minutes=1),
+    )
+    changed = CapabilityInvocation(
+        "tampered-invocation",
+        original.run_id,
+        original.user_id,
+        original.capability_id,
+        original.capability_version,
+        original.invocation_order,
+        {"value": "changed"},
+        "tampered-idempotency-key",
+        original.environment,
+        original.interactive,
+        original.allowed_capability_ids,
+        original.cancel_token_id,
+        original.created_at,
+    )
+
+    ask_executor = executor(
+        decision=PolicyDecision.ASK,
+        calls=calls,
+        approvals=approvals,
+    )
+    tampered = await ask_executor.execute(changed, approval_token=grant.token)
+    accepted = await ask_executor.execute(original, approval_token=grant.token)
+
+    assert tampered.terminal_status is TerminalStatus.APPROVAL_UNAVAILABLE
+    assert tampered.reason_code == "approval_binding_mismatch"
+    assert accepted.terminal_status is TerminalStatus.COMPLETED
+    assert calls == ["called"]
 
 
 @pytest.mark.asyncio
