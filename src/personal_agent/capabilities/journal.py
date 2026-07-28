@@ -51,6 +51,8 @@ class InMemoryCapabilityJournal:
             if existing.result is None:
                 return Reservation("idempotency_in_progress")
             return Reservation("idempotent_replay", existing.result)
+        if invocation.invocation_id in self._by_id:
+            return Reservation("idempotency_conflict")
         intent = _intent(invocation, fingerprint)
         entry = _Entry(intent=intent, fingerprint=fingerprint)
         self._by_key[key] = entry
@@ -61,6 +63,8 @@ class InMemoryCapabilityJournal:
         self, invocation: CapabilityInvocation, *, normalized_input_hash: str
     ) -> None:
         entry = self._entry_for_id(invocation.invocation_id)
+        if not _matches_intent_identity(entry.intent, invocation):
+            raise ValueError("intent identity mismatch")
         entry.intent = InvocationIntent(
             invocation_id=entry.intent.invocation_id,
             run_id=entry.intent.run_id,
@@ -74,7 +78,10 @@ class InMemoryCapabilityJournal:
         )
 
     def persist_authorization(self, snapshot: AuthorizationSnapshot) -> None:
-        self._entry_for_id(snapshot.invocation_id).authorization = snapshot
+        entry = self._entry_for_id(snapshot.invocation_id)
+        if snapshot.normalized_input_hash != entry.intent.normalized_input_hash:
+            raise ValueError("authorization input hash mismatch")
+        entry.authorization = snapshot
 
     def persist_terminal(self, invocation_id: str, result: CapabilityResult) -> None:
         self._entry_for_id(invocation_id).result = result
@@ -104,6 +111,19 @@ class InMemoryCapabilityJournal:
             return self._by_id[invocation_id]
         except KeyError as error:
             raise LookupError(f"unknown invocation: {invocation_id}") from error
+
+
+def _matches_intent_identity(intent: InvocationIntent, invocation: CapabilityInvocation) -> bool:
+    return (
+        intent.invocation_id == invocation.invocation_id
+        and intent.run_id == invocation.run_id
+        and intent.user_id == invocation.user_id
+        and intent.capability_id == invocation.capability_id
+        and intent.capability_version == invocation.capability_version
+        and intent.invocation_order == invocation.invocation_order
+        and intent.idempotency_key_hash == sha256(invocation.idempotency_key.encode()).hexdigest()
+        and intent.created_at == invocation.created_at
+    )
 
 
 def _journal_key(invocation: CapabilityInvocation) -> JournalKey:
