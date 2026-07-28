@@ -1,0 +1,13 @@
+[
+  {"case_id":"baseline-completed","scenario":"completed","expected_terminal_status":"completed","expected_handler_calls":1},
+  {"case_id":"baseline-unknown","scenario":"unknown_capability","expected_terminal_status":"unknown_capability","expected_handler_calls":0},
+  {"case_id":"baseline-runtime-deny","scenario":"runtime_deny","expected_terminal_status":"denied","expected_handler_calls":0},
+  {"case_id":"baseline-headless-ask","scenario":"headless_ask","expected_terminal_status":"approval_unavailable","expected_handler_calls":0},
+  {"case_id":"baseline-schema","scenario":"schema_failure","expected_terminal_status":"schema_failed","expected_handler_calls":0},
+  {"case_id":"baseline-auth","scenario":"authentication_error","expected_terminal_status":"authentication_error","expected_handler_calls":1},
+  {"case_id":"baseline-connector","scenario":"connector_error","expected_terminal_status":"connector_error","expected_handler_calls":1},
+  {"case_id":"baseline-execution","scenario":"execution_failed","expected_terminal_status":"execution_failed","expected_handler_calls":1},
+  {"case_id":"baseline-timeout","scenario":"timed_out","expected_terminal_status":"timed_out","expected_handler_calls":1},
+  {"case_id":"baseline-governance","scenario":"governance_failed","expected_terminal_status":"governance_failed","expected_handler_calls":1},
+  {"case_id":"baseline-secret-redaction","scenario":"secret_redaction","expected_terminal_status":"completed","expected_handler_calls":1}
+]
