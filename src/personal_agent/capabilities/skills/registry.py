@@ -32,6 +32,50 @@ class UnknownSkillError(LookupError):
     """Raised when an exact skill ID/version is not registered."""
 
 
+def canonical_manifest_hash(
+    *,
+    skill_id: str,
+    version: str,
+    description: str,
+    allowed_capabilities: tuple[SkillCapabilityRef, ...],
+    max_steps: int,
+    risk_level: str,
+    timeout_seconds: float,
+    result_budget_bytes: int,
+    input_schema: Mapping[str, object],
+    output_schema: Mapping[str, object],
+    instructions_hash: str,
+) -> str:
+    """Return the stable hash for a normalized static-skill manifest."""
+    manifest = {
+        "allowed_capabilities": [
+            {
+                "capability_id": item.capability_id,
+                "capability_version": item.capability_version,
+            }
+            for item in allowed_capabilities
+        ],
+        "description": description,
+        "input_schema": input_schema,
+        "max_steps": max_steps,
+        "output_schema": output_schema,
+        "result_budget_bytes": result_budget_bytes,
+        "risk_level": risk_level,
+        "skill_id": skill_id,
+        "timeout_seconds": timeout_seconds,
+        "version": version,
+    }
+    payload = {"instructions_hash": instructions_hash, "manifest": manifest}
+    canonical = json.dumps(
+        payload,
+        allow_nan=False,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return sha256(canonical).hexdigest()
+
+
 class StaticSkillRegistry:
     """Load only trusted, explicitly supplied static skill directories."""
 
@@ -104,7 +148,7 @@ class StaticSkillRegistry:
         input_schema = cls._schema(manifest_data["input_schema"], "input_schema")
         output_schema = cls._schema(manifest_data["output_schema"], "output_schema")
         instructions_hash = sha256(instructions_bytes).hexdigest()
-        manifest_hash = cls._manifest_hash(
+        manifest_hash = canonical_manifest_hash(
             skill_id=skill_id,
             version=version,
             description=description,
@@ -207,49 +251,6 @@ class StaticSkillRegistry:
         if isinstance(value, dict):
             return cls._json_mapping(value, field)
         cls._invalid(f"invalid {field}")
-
-    @staticmethod
-    def _manifest_hash(
-        *,
-        skill_id: str,
-        version: str,
-        description: str,
-        allowed_capabilities: tuple[SkillCapabilityRef, ...],
-        max_steps: int,
-        risk_level: str,
-        timeout_seconds: float,
-        result_budget_bytes: int,
-        input_schema: Mapping[str, object],
-        output_schema: Mapping[str, object],
-        instructions_hash: str,
-    ) -> str:
-        manifest = {
-            "allowed_capabilities": [
-                {
-                    "capability_id": item.capability_id,
-                    "capability_version": item.capability_version,
-                }
-                for item in allowed_capabilities
-            ],
-            "description": description,
-            "input_schema": input_schema,
-            "max_steps": max_steps,
-            "output_schema": output_schema,
-            "result_budget_bytes": result_budget_bytes,
-            "risk_level": risk_level,
-            "skill_id": skill_id,
-            "timeout_seconds": timeout_seconds,
-            "version": version,
-        }
-        payload = {"instructions_hash": instructions_hash, "manifest": manifest}
-        canonical = json.dumps(
-            payload,
-            allow_nan=False,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-        return sha256(canonical).hexdigest()
 
     @staticmethod
     def _invalid(message: str, cause: Exception | None = None) -> NoReturn:
