@@ -1,0 +1,16 @@
+skill_id = "skill.agent_diagnosis"
+version = "1.0.0"
+description = "Run bounded local agent diagnosis through governed capabilities."
+max_steps = 1
+risk_level = "read_only"
+timeout_seconds = 15.0
+result_budget_bytes = 1048576
+
+[allowed_capabilities]
+"local.agent_diagnosis" = "1.0.0"
+
+[input_schema]
+type = "object"
+
+[output_schema]
+type = "object"

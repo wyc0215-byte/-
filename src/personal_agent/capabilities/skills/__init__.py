@@ -11,6 +11,7 @@ from .models import (
     StaticSkillDefinition,
     ValidatedSkill,
 )
+from .registry import StaticSkillRegistry, UnknownSkillError
 
 __all__ = [
     "SkillCapabilityRef",
@@ -21,5 +22,7 @@ __all__ = [
     "SkillStep",
     "SkillTerminalStatus",
     "StaticSkillDefinition",
+    "StaticSkillRegistry",
+    "UnknownSkillError",
     "ValidatedSkill",
 ]
