@@ -24,6 +24,10 @@ async def test_every_fixture_executes_a_real_scenario() -> None:
         assert result.case_id == case["case_id"]
         assert result.observed_terminal_status == case["expected_terminal_status"]
         assert result.handler_calls == case["expected_handler_calls"]
+        if "expected_provenance_count" in case:
+            assert result.provenance_count == case["expected_provenance_count"]
+        if case.get("expected_redaction") is True:
+            assert result.redaction_markers
         assert set(case["expected_audit_events"]) <= set(result.observed_audit_events)
         assert all(
             forbidden not in result.audit_serialized
@@ -32,6 +36,26 @@ async def test_every_fixture_executes_a_real_scenario() -> None:
         assert all(
             forbidden not in result.preview for forbidden in case["forbidden_audit_substrings"]
         )
+
+
+@pytest.mark.asyncio
+async def test_external_fixture_provenance_coverage_is_complete() -> None:
+    cases = load_cases()
+    results = [await run_phase_a_case(case) for case in cases]
+    by_scenario = {
+        scenario: [
+            result
+            for case, result in zip(cases, results, strict=True)
+            if case["scenario"] == scenario
+        ]
+        for scenario in ("external_injection", "secret_redaction")
+    }
+
+    assert len(by_scenario["external_injection"]) == 3
+    assert all(result.provenance_count == 1 for result in by_scenario["external_injection"])
+    assert len(by_scenario["secret_redaction"]) == 3
+    assert all(result.provenance_count == 1 for result in by_scenario["secret_redaction"])
+    assert all(result.redaction_markers for result in by_scenario["secret_redaction"])
 
 
 @pytest.mark.asyncio
