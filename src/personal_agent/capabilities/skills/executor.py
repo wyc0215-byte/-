@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from ..models import CapabilityInvocation, CapabilityResult, ReconciliationRecord, TerminalStatus
+from ..ports import SkillJournalPort
 from .journal import InMemorySkillJournal, SkillAuditEvent
 from .models import (
     SkillExecutionRequest,
@@ -37,7 +38,7 @@ class StaticSkillExecutor:
     def __init__(
         self,
         capability_executor: CapabilityExecutorPort,
-        journal: InMemorySkillJournal | None = None,
+        journal: SkillJournalPort | None = None,
         *,
         now: Now = _utc_now,
     ) -> None:
@@ -259,9 +260,7 @@ class StaticSkillExecutor:
     def _audit_fault(self, skill_run_id: str, snapshot: SkillSnapshot) -> SkillExecutionResult:
         fault = _result(skill_run_id, SkillTerminalStatus.SYSTEM_FAULT, (), None, snapshot)
         try:
-            self._journal.enqueue_reconciliation(
-                ReconciliationRecord(skill_run_id, "audit_failed")
-            )
+            self._journal.enqueue_reconciliation(ReconciliationRecord(skill_run_id, "audit_failed"))
         except Exception:
             pass
         try:

@@ -14,6 +14,7 @@ from .models import (
     RawCapabilityResult,
     TerminalStatus,
 )
+from .ports import StableReferenceStorePort
 
 _SECRET_MARKERS = ("api_key", "bearer ", "token=", "password=", "secret=")
 _INSTRUCTION_MARKERS = ("ignore previous", "system instruction", "override policy")
@@ -30,7 +31,7 @@ class InMemoryStableReferenceStore:
 
 
 class ResultGovernor:
-    def __init__(self, references: InMemoryStableReferenceStore | None = None) -> None:
+    def __init__(self, references: StableReferenceStorePort | None = None) -> None:
         self._references = references or InMemoryStableReferenceStore()
 
     def govern(

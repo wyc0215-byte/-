@@ -7,7 +7,7 @@ import asyncio
 from .approval import InMemoryCapabilityApproval
 from .catalog import CapabilityCatalog, UnknownCapabilityError
 from .hooks import TrustedHookRegistry
-from .journal import InMemoryCapabilityJournal, normalized_input_hash
+from .journal import normalized_input_hash
 from .models import (
     AuditEvent,
     AuthorizationSnapshot,
@@ -23,6 +23,7 @@ from .models import (
     UnrecoverableAuditFailure,
 )
 from .policy import CapabilityPolicy
+from .ports import CapabilityApprovalPort, CapabilityJournalPort
 from .result_governance import ResultGovernor
 
 
@@ -36,9 +37,9 @@ class CapabilityExecutor:
         self,
         catalog: CapabilityCatalog,
         policy: CapabilityPolicy,
-        journal: InMemoryCapabilityJournal,
+        journal: CapabilityJournalPort,
         governor: ResultGovernor,
-        approvals: InMemoryCapabilityApproval | None = None,
+        approvals: CapabilityApprovalPort | None = None,
         hooks: TrustedHookRegistry | None = None,
         *,
         emergency_fault_sink: EmergencyFaultSink | None = None,
@@ -183,9 +184,7 @@ class CapabilityExecutor:
             AuditEvent(restricted.invocation_id, "authorization_snapshot", "persisted"),
         ):
             return await self._terminal_fault(restricted)
-        execute_started_event = AuditEvent(
-            restricted.invocation_id, "execute_started", "started"
-        )
+        execute_started_event = AuditEvent(restricted.invocation_id, "execute_started", "started")
         if not self._append_audit_or_fault(restricted.invocation_id, execute_started_event):
             return await self._terminal_fault(restricted)
         try:
@@ -206,9 +205,7 @@ class CapabilityExecutor:
                 restricted, _result(TerminalStatus.CONNECTOR_ERROR, "connector_error")
             )
         except asyncio.CancelledError:
-            return await self._terminal(
-                restricted, _result(TerminalStatus.CANCELLED, "cancelled")
-            )
+            return await self._terminal(restricted, _result(TerminalStatus.CANCELLED, "cancelled"))
         except Exception:
             return await self._terminal(
                 restricted, _result(TerminalStatus.EXECUTION_FAILED, "execution_failed")
@@ -293,7 +290,6 @@ class CapabilityExecutor:
             self._emergency_fault_sink.record(failure)
         except Exception as error:
             raise UnrecoverableAuditFailure(correlation_id, event_type) from error
-
 
 
 def _validate_schema(schema: object, arguments: object) -> str | None:

@@ -71,9 +71,7 @@ class InMemorySkillJournal:
         self.audit_events: list[SkillAuditEvent] = []
         self.reconciliation: list[ReconciliationRecord] = []
 
-    def reserve(
-        self, request: SkillExecutionRequest, snapshot: SkillSnapshot
-    ) -> SkillReservation:
+    def reserve(self, request: SkillExecutionRequest, snapshot: SkillSnapshot) -> SkillReservation:
         key = SkillJournalKey(
             request.user_id, request.skill_id, request.skill_version, request.skill_run_id
         )
@@ -89,8 +87,14 @@ class InMemorySkillJournal:
         if request.skill_run_id in self._by_id:
             return SkillReservation("idempotency_conflict")
         intent = SkillIntent(
-            request.skill_run_id, request.run_id, request.user_id, request.skill_id,
-            request.skill_version, input_hash, fingerprint, request.created_at
+            request.skill_run_id,
+            request.run_id,
+            request.user_id,
+            request.skill_id,
+            request.skill_version,
+            input_hash,
+            fingerprint,
+            request.created_at,
         )
         entry = _Entry(intent, snapshot)
         self._by_key[key] = entry
@@ -126,7 +130,9 @@ class InMemorySkillJournal:
     def snapshot_for(self, skill_run_id: str) -> SkillRunSnapshot:
         entry = self._entry(skill_run_id)
         return SkillRunSnapshot(
-            entry.intent, entry.snapshot, entry.result,
+            entry.intent,
+            entry.snapshot,
+            entry.result,
             tuple(item for item in self.audit_events if item.skill_run_id == skill_run_id),
             tuple(item for item in self.reconciliation if item.invocation_id == skill_run_id),
         )
@@ -143,35 +149,40 @@ def _hash(value: object) -> str:
 
 
 def _fingerprint(request: SkillExecutionRequest, snapshot: SkillSnapshot, input_hash: str) -> str:
-    return _hash({
-        "run_id": request.run_id,
-        "user_id": request.user_id,
-        "skill_id": request.skill_id,
-        "skill_version": request.skill_version,
-        "environment": request.environment.value,
-        "interactive": request.interactive,
-        "allowed": sorted(request.allowed_capability_ids),
-        "created_at": request.created_at.isoformat(),
-        "input_hash": input_hash,
-        "steps": [
-            {"id": step.step_id, "capability_id": step.capability_id,
-             "version": step.capability_version, "arguments_hash": _hash(step.arguments)}
-            for step in request.planned_steps
-        ],
-        "snapshot": {
-            "manifest_hash": snapshot.manifest_hash,
-            "instructions_hash": snapshot.instructions_hash,
-            "allowed": [
-                (item.capability_id, item.capability_version)
-                for item in snapshot.allowed_capabilities
+    return _hash(
+        {
+            "run_id": request.run_id,
+            "user_id": request.user_id,
+            "skill_id": request.skill_id,
+            "skill_version": request.skill_version,
+            "environment": request.environment.value,
+            "interactive": request.interactive,
+            "allowed": sorted(request.allowed_capability_ids),
+            "input_hash": input_hash,
+            "steps": [
+                {
+                    "id": step.step_id,
+                    "capability_id": step.capability_id,
+                    "version": step.capability_version,
+                    "arguments_hash": _hash(step.arguments),
+                }
+                for step in request.planned_steps
             ],
-            "max_steps": snapshot.max_steps,
-            "timeout": snapshot.timeout_seconds,
-            "budget": snapshot.result_budget_bytes,
-            "step_ids": snapshot.step_ids,
-            "invocations": snapshot.step_invocation_ids,
-        },
-    })
+            "snapshot": {
+                "manifest_hash": snapshot.manifest_hash,
+                "instructions_hash": snapshot.instructions_hash,
+                "allowed": [
+                    (item.capability_id, item.capability_version)
+                    for item in snapshot.allowed_capabilities
+                ],
+                "max_steps": snapshot.max_steps,
+                "timeout": snapshot.timeout_seconds,
+                "budget": snapshot.result_budget_bytes,
+                "step_ids": snapshot.step_ids,
+                "invocations": snapshot.step_invocation_ids,
+            },
+        }
+    )
 
 
 def _canonical(value: object) -> str:

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,7 +26,7 @@ def claude_credentials_configured(
 
 
 class Settings(BaseSettings):
-    """Validated V1 settings with safe local defaults."""
+    """Validated settings; V2 governance is opt-in and fail-closed."""
 
     model_config = SettingsConfigDict(
         env_prefix="PERSONAL_AGENT_",
@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     recent_turns_min: int = 8
     memory_limit: int = 20
 
+    v2_governance_enabled: bool = False
+    experiment_workspace_root: Path | None = None
+    experiment_artifact_root: Path | None = None
+    experiment_rollback_root: Path | None = None
+    experiment_reference_input_root: Path | None = None
+    experiment_temp_root: Path | None = None
+    experiment_retention_days: int = 7
+    experiment_default_result_budget_bytes: int = 4 * 1024 * 1024
+
     @field_validator("workspace_root")
     @classmethod
     def validate_workspace_root(cls, value: Path) -> Path:
@@ -55,3 +64,38 @@ class Settings(BaseSettings):
         if not resolved.is_dir():
             raise ValueError("workspace_root must be an existing directory")
         return resolved
+
+    @model_validator(mode="after")
+    def validate_governance_roots(self) -> "Settings":
+        """Require non-overlapping controlled roots only when V2 is enabled."""
+        if self.experiment_retention_days < 1:
+            raise ValueError("experiment_retention_days must be positive")
+        if self.experiment_default_result_budget_bytes < 1:
+            raise ValueError("experiment_default_result_budget_bytes must be positive")
+        if not self.v2_governance_enabled:
+            return self
+        configured = {
+            "experiment_workspace_root": self.experiment_workspace_root,
+            "experiment_artifact_root": self.experiment_artifact_root,
+            "experiment_rollback_root": self.experiment_rollback_root,
+            "experiment_reference_input_root": self.experiment_reference_input_root,
+            "experiment_temp_root": self.experiment_temp_root,
+        }
+        if any(path is None for path in configured.values()):
+            raise ValueError("all controlled experiment roots are required when V2 is enabled")
+        resolved: dict[str, Path] = {}
+        for name, path in configured.items():
+            assert path is not None
+            candidate = path.expanduser().resolve()
+            if candidate == self.workspace_root or self.workspace_root in candidate.parents:
+                raise ValueError(f"{name} must be outside workspace_root")
+            resolved[name] = candidate
+            setattr(self, name, candidate)
+        roots = tuple(resolved.values())
+        if any(
+            left == right or left in right.parents or right in left.parents
+            for index, left in enumerate(roots)
+            for right in roots[index + 1 :]
+        ):
+            raise ValueError("controlled experiment roots must not overlap")
+        return self
