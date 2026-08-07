@@ -1,0 +1,19 @@
+skill_id = "coding-agent-isolated-experiment"
+version = "1.0.0"
+description = "Explicit, approval-bound, isolated local coding experiment lifecycle"
+max_steps = 2
+risk_level = "external_effect"
+timeout_seconds = 60
+result_budget_bytes = 32768
+
+[allowed_capabilities]
+"experiment.plan.read" = "1.0.0"
+"experiment.run" = "1.0.0"
+
+[input_schema]
+type = "object"
+required = ["operation"]
+
+[output_schema]
+type = "object"
+required = ["status"]

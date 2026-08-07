@@ -43,6 +43,16 @@ def test_upgrade_head_creates_v1_and_v2_tables_on_empty_database(tmp_path: Path)
         "governance_capability_approvals",
         "governance_skill_runs",
         "governance_skill_audit_events",
+        "experiment_proposals",
+        "experiment_plans",
+        "experiment_runs",
+        "experiment_audit_events",
+        "experiment_evidence",
+        "experiment_candidates",
+        "experiment_approvals",
+        "experiment_workspaces",
+        "experiment_artifacts",
+        "experiment_reconciliation",
     } <= tables
 
 

@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from sqlalchemy import inspect
 
@@ -15,6 +16,7 @@ from personal_agent.application.tool_policy import ToolPolicy
 from personal_agent.capabilities.catalog import CapabilityCatalog
 from personal_agent.capabilities.executor import CapabilityExecutor
 from personal_agent.capabilities.hooks import TrustedHookRegistry
+from personal_agent.capabilities.models import PolicyResolution
 from personal_agent.capabilities.policy import CapabilityPolicy
 from personal_agent.capabilities.result_governance import ResultGovernor
 from personal_agent.capabilities.skills.discovery import discover_skill_capabilities
@@ -23,6 +25,11 @@ from personal_agent.capabilities.skills.registry import StaticSkillRegistry as V
 from personal_agent.capabilities.skills.validator import validate_skill
 from personal_agent.config import Settings
 from personal_agent.domain.ports import AgentRuntime
+from personal_agent.experiments.capabilities import definitions as experiment_capability_definitions
+from personal_agent.experiments.persistence import SqlExperimentStore
+from personal_agent.experiments.sandbox_preflight import WindowsSandboxPreflight
+from personal_agent.experiments.service import ExperimentApplicationService
+from personal_agent.experiments.windows_sandbox import BrokerConfiguration, WindowsSandbox
 from personal_agent.persistence.database import Database
 from personal_agent.persistence.governance_repositories import SqlGovernanceStore, SqlSkillJournal
 from personal_agent.persistence.repositories import (
@@ -51,8 +58,12 @@ class V2GovernanceServices:
     capability_executor: CapabilityExecutor | None = None
     skill_executor: StaticSkillExecutor | None = None
     store: SqlGovernanceStore | None = None
+    experiment_store: SqlExperimentStore | None = None
+    experiments: ExperimentApplicationService | None = None
 
     def close(self) -> None:
+        if self.experiment_store is not None:
+            self.experiment_store.dispose()
         if self.store is not None:
             self.store.dispose()
 
@@ -95,6 +106,16 @@ async def _governance_schema_ready(database: Database) -> bool:
         "governance_stable_references",
         "governance_skill_runs",
         "governance_skill_audit_events",
+        "experiment_proposals",
+        "experiment_plans",
+        "experiment_runs",
+        "experiment_audit_events",
+        "experiment_evidence",
+        "experiment_candidates",
+        "experiment_approvals",
+        "experiment_workspaces",
+        "experiment_artifacts",
+        "experiment_reconciliation",
     )
     async with database.engine.connect() as connection:
         return await connection.run_sync(
@@ -122,9 +143,31 @@ def _build_governance(settings: Settings) -> V2GovernanceServices:
         assert root is not None
         root.mkdir(parents=True, exist_ok=True)
     store = SqlGovernanceStore(settings.database_url)
-    catalog = CapabilityCatalog(())
-    policy = CapabilityPolicy()
-    registry = V2StaticSkillRegistry(())
+    experiment_store = SqlExperimentStore(settings.database_url)
+    preflight = WindowsSandboxPreflight(tuple(cast(Path, root) for root in roots))
+    sandbox = WindowsSandbox(
+        tuple(cast(Path, root) for root in roots),
+        configuration=(
+            BrokerConfiguration(
+                endpoint=settings.experiment_sandbox_broker_endpoint or "",
+                protocol_version=settings.experiment_sandbox_broker_protocol_version,
+                binary_sha256=settings.experiment_sandbox_broker_binary_sha256 or "0" * 64,
+                policy_version=settings.experiment_sandbox_policy_version or "",
+                require_signed=settings.experiment_sandbox_require_signed_broker,
+            )
+            if settings.experiment_sandbox_backend == "windows_broker"
+            else None
+        ),
+    )
+    sandbox_status = sandbox.check()
+    if settings.experiment_sandbox_backend == "windows_broker" and not sandbox_status.supported:
+        return V2GovernanceServices(True, "blocked", sandbox_status.reason_code)
+    catalog = CapabilityCatalog(experiment_capability_definitions(preflight))
+    policy = CapabilityPolicy(_experiment_policy)
+    project_root = Path(__file__).resolve().parents[2]
+    registry = V2StaticSkillRegistry(
+        (project_root / "skills" / "coding_agent_isolated_experiment",)
+    )
     capability_executor = CapabilityExecutor(
         catalog=catalog,
         policy=policy,
@@ -145,6 +188,27 @@ def _build_governance(settings: Settings) -> V2GovernanceServices:
         capability_executor=capability_executor,
         skill_executor=StaticSkillExecutor(capability_executor, SqlSkillJournal(store)),
         store=store,
+        experiment_store=experiment_store,
+        experiments=ExperimentApplicationService(experiment_store),
+    )
+
+
+def _experiment_policy(
+    user_id: str, capability_id: str, version: str, interactive: bool
+) -> PolicyResolution:
+    """Use ASK for effects and ALLOW for bounded persisted metadata reads."""
+    from personal_agent.capabilities.models import PolicyDecision
+
+    del user_id, version
+    if capability_id == "experiment.plan.read":
+        return PolicyResolution(PolicyDecision.ALLOW, "experiment:plan:read", "read_allowed", "v2")
+    if capability_id == "experiment.run" and interactive:
+        return PolicyResolution(PolicyDecision.ASK, "experiment:run", "approval_required", "v2")
+    return PolicyResolution(
+        PolicyDecision.DENY,
+        f"capability:{capability_id}",
+        "default_deny",
+        "v2",
     )
 
 

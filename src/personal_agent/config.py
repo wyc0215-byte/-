@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     experiment_temp_root: Path | None = None
     experiment_retention_days: int = 7
     experiment_default_result_budget_bytes: int = 4 * 1024 * 1024
+    experiment_sandbox_backend: Literal["disabled", "windows_broker"] = "disabled"
+    experiment_sandbox_broker_endpoint: str | None = None
+    experiment_sandbox_broker_protocol_version: str = "1.0.0"
+    experiment_sandbox_broker_binary_sha256: str | None = None
+    experiment_sandbox_policy_version: str | None = None
+    experiment_sandbox_require_signed_broker: bool = True
 
     @field_validator("workspace_root")
     @classmethod
@@ -74,6 +80,22 @@ class Settings(BaseSettings):
             raise ValueError("experiment_default_result_budget_bytes must be positive")
         if not self.v2_governance_enabled:
             return self
+        if self.experiment_sandbox_backend == "windows_broker":
+            if (
+                not self.experiment_sandbox_broker_endpoint
+                or not self.experiment_sandbox_broker_binary_sha256
+                or not self.experiment_sandbox_policy_version
+            ):
+                raise ValueError(
+                    "windows_broker requires endpoint, binary hash, and policy version"
+                )
+            broker_hash = self.experiment_sandbox_broker_binary_sha256
+            if len(broker_hash) != 64 or any(
+                char not in "0123456789abcdef" for char in broker_hash
+            ):
+                raise ValueError(
+                    "experiment_sandbox_broker_binary_sha256 must be lowercase SHA-256"
+                )
         configured = {
             "experiment_workspace_root": self.experiment_workspace_root,
             "experiment_artifact_root": self.experiment_artifact_root,

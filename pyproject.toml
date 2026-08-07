@@ -35,7 +35,13 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-markers = ["live: requires real Claude credentials"]
+addopts = "--import-mode=importlib"
+markers = [
+  "live: requires real Claude credentials",
+  "windows_sandbox: requires a dedicated Windows sandbox runner",
+  "github_contract: validates GitHub reference contract behavior",
+  "live_github: requires explicit public GitHub integration approval",
+]
 
 [tool.ruff]
 line-length = 100

@@ -31,22 +31,39 @@ def create_cli(
 ) -> typer.Typer:
     cli = typer.Typer(no_args_is_help=True)
     memories_cli = typer.Typer(no_args_is_help=True)
+    experiments_cli = typer.Typer(no_args_is_help=True)
     cli.add_typer(memories_cli, name="memories")
+    cli.add_typer(experiments_cli, name="experiments")
 
     @cli.command()
     def doctor() -> None:
-        async def inspect() -> tuple[bool, bool, bool]:
+        async def inspect() -> tuple[bool, bool, bool, str, str | None]:
             application = await application_factory()
             async with application.database.session_factory() as session:
                 database_ready = (await session.scalar(text("SELECT 1"))) == 1
             workspace_ready = application.settings.workspace_root.is_dir()
             claude_ready = claude_credentials_configured()
-            return database_ready, workspace_ready, claude_ready
+            return (
+                database_ready,
+                workspace_ready,
+                claude_ready,
+                application.governance.status,
+                application.governance.reason_code,
+            )
 
-        database_ready, workspace_ready, claude_ready = asyncio.run(inspect())
+        (
+            database_ready,
+            workspace_ready,
+            claude_ready,
+            governance_status,
+            governance_reason,
+        ) = asyncio.run(inspect())
         typer.echo(f"database: {'ready' if database_ready else 'not ready'}")
         typer.echo(f"workspace: {'ready' if workspace_ready else 'not ready'}")
         typer.echo(f"claude credentials: {'configured' if claude_ready else 'not configured'}")
+        typer.echo(f"v2 governance: {governance_status}")
+        if governance_reason is not None:
+            typer.echo(f"v2 governance reason: {governance_reason}")
         if not database_ready or not workspace_ready:
             raise typer.Exit(code=1)
 
@@ -91,6 +108,43 @@ def create_cli(
                 typer.echo(f"请求失败 [{error.code.value}]: {error}", err=True)
                 continue
             typer.echo(output.content)
+
+    @experiments_cli.command("status")
+    def experiment_status(
+        run_id: str,
+        user_id: Annotated[str, typer.Option("--user-id")] = "local-user",
+    ) -> None:
+        application = _load(application_factory)
+        service = application.governance.experiments
+        if service is None:
+            typer.echo(
+                f"blocked: {application.governance.reason_code or application.governance.status}"
+            )
+            raise typer.Exit(code=1)
+        item = service.status(user_id, run_id)
+        if item is None:
+            typer.echo("not_found")
+            raise typer.Exit(code=1)
+        typer.echo(f"run_id: {item.run_id}")
+        typer.echo(f"status: {item.status}")
+        if item.result is not None:
+            typer.echo(f"result: {item.result}")
+
+    @experiments_cli.command("cancel")
+    def cancel_experiment(
+        run_id: str,
+        user_id: Annotated[str, typer.Option("--user-id")] = "local-user",
+    ) -> None:
+        application = _load(application_factory)
+        service = application.governance.experiments
+        if service is None:
+            typer.echo(
+                f"blocked: {application.governance.reason_code or application.governance.status}"
+            )
+            raise typer.Exit(code=1)
+        item = service.cancel(user_id, run_id)
+        typer.echo(f"run_id: {item.run_id}")
+        typer.echo(f"status: {item.status}")
 
     @memories_cli.command("list")
     def list_memories(

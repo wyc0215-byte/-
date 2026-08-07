@@ -107,6 +107,22 @@ POST   /v1/approvals/{approval_token}/confirm
 POST   /v1/approvals/{approval_token}/deny
 ```
 
+## V2 isolated experiment (explicit and opt-in)
+
+`coding-agent-isolated-experiment` is a separate V2 governance surface; it is not
+available through chat or `workspace_summary`. Enable it only after applying the V2
+migrations and configuring all controlled experiment roots outside the V1 workspace.
+The initial API supports explicit proposal, plan, reservation, and user-scoped status
+operations under `/v1/experiments`. It accepts structured metadata and registered
+command identifiers only—never shell text, executable paths, argv, `cwd`, environment
+variables, arbitrary URLs, or arbitrary network policy.
+
+A real run remains fail-closed until a dedicated Windows sandbox can prove restricted
+identity, ACL, process-tree containment, and deny-by-default network enforcement. A
+blocked preflight does not consume approval, create a workspace, apply a patch, launch
+a process, or fetch GitHub content. The feature never selects a candidate winner,
+merges, commits, pushes, publishes, installs dependencies, or performs GitHub writes.
+
 ## 数据与安全
 
 - 文件 Tool 使用解析后的真实路径检查 workspace 边界，并拒绝目录逃逸和符号链接逃逸。
